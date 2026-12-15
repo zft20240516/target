@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>Share Receiver</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root{--bg:#0f1115;--card:#171a21;--line:#272c37;--text:#e8eaef;--dim:#8b93a5;--accent:#4f9dff}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:16px;max-width:640px;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+h1{flex:1;margin:0;font-size:17px}
+button{font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 12px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#08111d;font-weight:600}
+.item{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px}
+.item.new{border-color:var(--accent)}
+.item p{margin:0 0 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.item .title{font-weight:600}
+.meta{margin-bottom:8px;color:var(--dim);font-size:12px}
+a{color:var(--accent);overflow-wrap:anywhere}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.empty{padding:28px;border:1px dashed var(--line);border-radius:14px;color:var(--dim);text-align:center}
+footer{margin-top:18px;color:var(--dim);font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Share Receiver</h1>
+  <button id="install" class="primary" hidden>Установить</button>
+  <button id="clear" hidden>Очистить</button>
+</header>
+<main id="list"></main>
+<footer id="status"></footer>
+<script>
+const KEY = 'shares';
+const listEl = document.getElementById('list');
+const clearBtn = document.getElementById('clear');
+const installBtn = document.getElementById('install');
+const statusEl = document.getElementById('status');
+
+const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } };
+const write = items => localStorage.setItem(KEY, JSON.stringify(items.slice(0, 50)));
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const linkOf = it => it.url || (/^https?:\/\/\S+$/.test((it.text || '').trim()) ? it.text.trim() : '');
+
+/* приём: share_target из манифеста открывает эту страницу с GET-параметрами */
+const q = new URLSearchParams(location.search);
+const incoming = { title: q.get('title') || '', text: q.get('text') || '', url: q.get('url') || '' };
+let freshId = 0;
+if (incoming.title || incoming.text || incoming.url) {
+  freshId = Date.now();
+  write([{ id: freshId, ...incoming }, ...read()]);
+  history.replaceState(null, '', location.pathname); /* обновление страницы не дублирует запись */
+}
+
+function render() {
+  const items = read();
+  listEl.textContent = '';
+  clearBtn.hidden = !items.length;
+  if (!items.length) {
+    listEl.append(el('div', 'empty', 'Пусто. В любом приложении нажмите «Поделиться» и выберите Share Receiver.'));
+    return;
+  }
+  for (const it of items) {
+    const card = el('div', 'item' + (it.id === freshId ? ' new' : ''));
+    card.append(el('div', 'meta', new Date(it.id).toLocaleString('ru-RU')));
+    if (it.title) card.append(el('p', 'title', it.title));
+    if (it.text) card.append(el('p', null, it.text));
+    const link = linkOf(it);
+    if (link) {
+      const p = el('p');
+      const a = el('a', null, link);
+      a.href = link; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      p.append(a); card.append(p);
+    }
+    const row = el('div', 'row');
+    const copy = el('button', null, 'Копировать');
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText([it.title, it.text, it.url].filter(Boolean).join('\n'));
+        copy.textContent = 'Скопировано';
+      } catch { copy.textContent = 'Не удалось'; }
+      setTimeout(() => { copy.textContent = 'Копировать'; }, 1500);
+    };
+    row.append(copy);
+    if (link) {
+      const open = el('button', null, 'Открыть');
+      open.onclick = () => window.open(link, '_blank', 'noopener');
+      row.append(open);
+    }
+    const del = el('button', null, 'Удалить');
+    del.onclick = () => { write(read().filter(x => x.id !== it.id)); render(); };
+    row.append(del);
+    card.append(row);
+    listEl.append(card);
+  }
+}
+
+clearBtn.onclick = () => { if (confirm('Очистить историю?')) { write([]); freshId = 0; render(); } };
+
+let installPrompt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; installBtn.hidden = false; });
+installBtn.onclick = async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  installBtn.hidden = true;
+};
+addEventListener('appinstalled', () => { installPrompt = null; installBtn.hidden = true; status(); });
+
+function status() {
+  const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  statusEl.textContent = installed
+    ? 'Установлено · приложение доступно в меню «Поделиться»'
+    : 'Не установлено · меню браузера → «Установить приложение»';
+}
+
+/* пути относительные — работает и на user.github.io/repo/ */
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+status();
+render();
+</script>
+</body>
+</html>
